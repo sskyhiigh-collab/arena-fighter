@@ -155,7 +155,8 @@ export function ultMoveFx() {
   if (!B) { ultFxLoad(path); return; }
   if (isQuiet() || !G || !G.ready) return;
   if (FT.hold && FT.charge > (FT.ufxC ?? -1)) { play(path, B.moves[FT.move.clip + '_charge'], FT.ufxC ?? -1, FT.charge, G); FT.ufxC = FT.charge; }
-  const f = FT.f, last = FT.ufxF ?? -1; if (f <= last) return; FT.ufxF = f;
+  const f = FT.move.clipAt ? FT.move.clipAt(FT.f) : FT.f, last = FT.ufxF ?? -1;
+  if (f <= last) return; FT.ufxF = f;
   play(path, B.moves[FT.move.clip], last, f, G);
 }
 function play(path, script, last, f, G) {

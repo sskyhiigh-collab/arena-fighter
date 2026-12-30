@@ -221,7 +221,7 @@ export function rootMotion(m, f) {
   const moved = FT.rmF !== f; FT.rmF = f;
   let dx = 0, dy = 0, dz = 0;
   if (moved && !FT.hold && f >= 1) {
-    hipAt(C, f - 1, _h); hipAt(C, f, _h2);
+    hipAt(C, m.clipAt ? m.clipAt(f - 1) : f - 1, _h); hipAt(C, m.clipAt ? m.clipAt(f) : f, _h2);
     const s = G.model.scale.x, c = Math.cos(FT.yaw), n = Math.sin(FT.yaw), x = (_h2[0] - _h[0]) * s, z = (_h2[2] - _h[2]) * s;
     dx = x * c + z * n; dz = -x * n + z * c; dy = (_h2[1] - _h[1]) * s;
   }
@@ -302,7 +302,7 @@ function moveClip() {
   const m = FT.move, c = m && (has(m.clip) ? m.clip : m.clipAlt && has(m.clipAlt) ? m.clipAlt : m.clip);
   if (!c || !has(c)) return { c: 'idle', t: 0 };
   if (FT.hold && m.chargeClip && has(m.chargeClip)) return { c: m.chargeClip, t: 0, blend: 5 };
-  return { c, t: m.clipHold ?? (m.clipT ? m.clipT(FT.f - 1) : m.clipLoop ? FT.f % L(c) : Math.min(L(c) - 1, Math.max(0, FT.f + (m.clipFrom || 0)))), blend: m.blendIn ?? 0 };
+  return { c, t: m.clipHold ?? (m.clipT ? m.clipT(FT.f - 1) : m.clipAt ? Math.min(L(c) - 1, m.clipAt(FT.f)) : m.clipLoop ? FT.f % L(c) : Math.min(L(c) - 1, Math.max(0, FT.f + (m.clipFrom || 0)))), blend: m.blendIn ?? 0 };
 }
 function hitClip() {
   if (!FT.tumble) return { c: FT.hitClip || 'hitstun_mid1', t: FT.f, blend: 1 };
@@ -314,6 +314,7 @@ function hitClip() {
   return { c: 'tumble_fall', t: loopT('tumble_fall', FT.f), blend: 6 };
 }
 function grabbedClip() {
+  if (FT.heldC && has(FT.heldC)) return { c: FT.heldC, t: FT.heldT % L(FT.heldC), blend: 3 };
   const hi = FT.grabHi ? 'grabbed_high' : 'grabbed_low';
   if (FT.pumT > 0) return { c: hi + '_hit', t: 20 - FT.pumT, blend: 2 };
   if (FT.f < L(hi + '_pulled')) return { c: hi + '_pulled', t: FT.f, blend: 2 };

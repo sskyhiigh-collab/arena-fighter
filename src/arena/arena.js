@@ -295,8 +295,9 @@ function withLaunch(fn) {
 const GUN_SLOW = 0.7;
 const NO_GUN_SLOW = new Set(['luigi', 'mario', 'samus', 'marth', 'ganondorf', 'snake', 'ike', 'littlemac', 'littlemac-ult']);
 const GUN_SLOW_K = { falco: 0.85 };
-const SPEED_K = { pluto: 1.4, falco: 1.12 };
+const SPEED_K = { pluto: 1.4, falco: 1.12, incineroar: 1.27 };
 const runMax = () => S.FA.runMax * RUN * (ctfCarrying(ACTIVE.slot) ? CTF_SLOW : 1) * (FT.hSlow > 0 ? SLOW_K : 1) * (PR.perk && PR.perk(ACTIVE, 'bunny') ? 1.15 : 1) * (SPEED_K[S.charId] || 1) * (FT.wpn === 1 && !NO_GUN_SLOW.has(S.charId) ? GUN_SLOW_K[S.charId] || GUN_SLOW : 1) * (FT.wpn === 1 && GUNS[S.charId] && GUNS[S.charId].speedK || 1) * (runeHas(FT, 'agility') ? AGILITY_MUL : 1) * guardSpeed();
+export const arenaRun = () => runMax();
 const WD_K = () => RUN * (SPEED_K[S.charId] || 1);
 export const arenaWdK = WD_K;
 function slide() {

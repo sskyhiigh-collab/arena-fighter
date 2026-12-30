@@ -1,12 +1,19 @@
+import * as THREE from 'three';
 import { S } from '../state.js';
-import { IN, held, took } from '../core/input.js';
+import { BUF, IN, held } from '../core/input.js';
 import { FT, fwdX, fwdZ, setState, say } from '../fighter/state.js';
 import { RIGS } from '../fighter/rig.js';
 import { grabSet, seize, freeHeld, GRIP } from '../fighter/grabs.js';
 import { startMove } from '../fighter/actions.js';
+import { requestQuake } from '../fighter/quake.js';
+import { LOCAL } from '../fighter/context.js';
+import { isQuiet } from '../core/particles.js';
 import { MU } from '../fighter/melee.js';
 import { fromFD as buildMove, nameMoves, pummelFD, ultGroups } from '../fighter/framedata.js';
 import { DM } from '../fighter/dummy.js';
+import { arenaAirCancel, arenaCancel, arenaDamage, arenaRun } from '../arena/arena.js';
+import { groundAt, segWorld } from '../world/collision.js';
+import { ropeBend, ropeDrop, ropeSpawn, ropeZ } from './incineroar-items.js';
 import { INCINEROAR_FD as FD } from './incineroar-frames.js';
 
 RIGS.incineroar = { hips: 'Rot', spine: ['Bust'], torso: 'Bust', head: 'Head', shL: 'ShoulderL', elL: 'ArmL', fistL: 'HandL', shR: 'ShoulderR', elR: 'ArmR', fistR: 'HandR', hipL: 'LegL', knL: 'KneeL', footL: 'FootL', toeL: 'ToeL', hipR: 'LegR', knR: 'KneeR', footR: 'FootR', toeR: 'ToeR' };
@@ -15,9 +22,9 @@ export const INCINEROAR_FA = { walkAccel: 0.1 * MU, runAccel: 0.1 * MU, wdSpeed:
 const U = v => v * MU;
 const fromFD = (n, o) => buildMove(FD, n, o);
 const air = { air: true }, sp = { special: true }, asp = { air: true, special: true };
-const N = { stickAccel: 0.075, maxX: 0.5, brake: 0.01, airY: 0.4, airAccelY: 0.06, airMaxY: 1.1, airMaxX: 0.5 };
-const SS = { outSpeed: 1.6, outFrames: 30, backSpeed: 2.8, lariatFar: 24, lariatNear: 10, failNear: 6, armor: 12, endF: 180, ropeF: 60, startMul: 1.3 };
-const HI = { turnBrake: 0.12, turnAccel: 0.01, turnMaxY: 0.3, fallDeg: 302, fallSp: 4.7, airFallDeg: 307, airFallSp: 5.3, landing: 35, endY: 1.46, armor: 12 };
+const N = { stickAccel: 0.075, maxX: 0.5, brake: 0.01, airY: 0.4, airAccelY: 0.06, airMaxY: 1.1, arenaK: 1.12, arenaAccel: 0.3 };
+const SS = { outSpeed: 11.2, backSpeed: 2.8, ropeAt: 36, bend: 12, lariatFar: 24, lariatNear: 10, failNear: 6, failDmg: 4, armor: 12, endF: 180, brake: 0.25, catchMul: 0.2 };
+const HI = { turnBrake: 0.12, turnAccel: 0.01, turnMaxY: 0.3, deg: [302, 307], deg2: [285, 294], sp: [4.7, 5.3], landing: 35, endY: 1.46, endBrake: 4, boundX: 1.0, boundBrake: 0.02, armor: 12 };
 const LW = { dmgMul: 0.4, base: 1.5, perPct: 0.075, max: 3.0, time: 3600, cancelPct: 36 };
 
 const fwd = () => FT.vel.x * fwdX() + FT.vel.z * fwdZ();
@@ -26,7 +33,7 @@ const grav = (a, max) => { FT.vel.y = Math.max(FT.vel.y - (a == null ? S.FA.grav
 const fall = () => { setState('air'); FT.airAnim = 'fall'; FT.airF = 99; };
 const keep = n => () => { const f = FT.f, c = FT.charge; startMove(n); FT.f = f; FT.charge = c; };
 const takeOff = () => { if (FT.grounded) { FT.grounded = false; FT.pos.y += 0.02; } };
-const btn = () => held('spec') || held('attack') || held('ab2') || held('specDown') || held('specUp');
+const btn = () => held('atk') || held('spec') || held('ab1') || held('ab2') || held('ab3') || held('ab4');
 const armorEv = (n, pct) => { const w = []; let on = null; for (const e of FD[n].ev || []) if (e[1] === 'armor') { if (e[2] !== 'normal') on = e[0]; else if (on != null) { w.push([on, e[0] - 1]); on = null; } } if (on != null) w.push([on, 999]); return f => w.some(([a, b]) => f >= a && f <= b) ? pct : 0; };
 const flagAt = (n, s) => ((FD[n].ev || []).find(e => e[1] === 'uflag' && e[2].endsWith(s)) || [null])[0];
 
@@ -77,12 +84,16 @@ export function incinTick() {
 
 M.nspecialAir.pick = () => { FT.vel.y = U(N.airY); return 'nspecialAir'; };
 for (const n of ['nspecial', 'nspecialAir']) {
-  const isAir = n === 'nspecialAir';
   M[n].tick = () => {
-    const ax = IN.mag > 0.2 ? IN.x : 0, az = IN.mag > 0.2 ? IN.z : 0, max = U(isAir ? N.airMaxX : N.maxX);
-    FT.vel.x += ax * U(N.stickAccel); FT.vel.z += az * U(N.stickAccel);
-    const h = Math.hypot(FT.vel.x, FT.vel.z);
-    if (h > max) { FT.vel.x *= max / h; FT.vel.z *= max / h; }
+    if (S.arena && FT.hit.size && BUF.jump > 0) {
+      if (FT.grounded) arenaCancel(M[n]); else { FT.jumps = Math.max(1, FT.jumps); arenaAirCancel(); }
+      return true;
+    }
+    const ax = IN.mag > 0.2 ? IN.x : 0, az = IN.mag > 0.2 ? IN.z : 0, max = S.arena ? arenaRun() * N.arenaK : U(N.maxX), acc = U(S.arena ? N.arenaAccel : N.stickAccel);
+    const h0 = Math.hypot(FT.vel.x, FT.vel.z);
+    FT.vel.x += ax * acc; FT.vel.z += az * acc;
+    const h = Math.hypot(FT.vel.x, FT.vel.z), top = Math.max(max, Math.min(h, h0 - U(0.05)));
+    if (h > top) { FT.vel.x *= top / h; FT.vel.z *= top / h; }
     if (!ax && !az && h > 0) { const k = Math.max(0, h - U(N.brake)) / h; FT.vel.x *= k; FT.vel.z *= k; }
     if (!FT.grounded) grav(N.airAccelY, N.airMaxY);
     return true;
@@ -91,51 +102,69 @@ for (const n of ['nspecial', 'nspecialAir']) {
 }
 swap('nspecial', 'nspecialAir');
 
-const ahead = (d, y = 0.0) => { const g = { x: FT.pos.x + fwdX() * U(d), y: FT.pos.y + y, z: FT.pos.z + fwdZ() * U(d) }; return g; };
+const a3 = new THREE.Vector3(), b3 = new THREE.Vector3();
+const holding = () => GRIP.P || (DM.held ? DM : null);
+const drop = () => { if (holding()) freeHeld(0, 0); };
+const going = n => FT.grounded ? n : n + 'Air';
+const SWING = [[0, 13], [4, 14], [26, 14], [28, 12.2], [32, -1], [36, -18.8], [38, -20.5]];
+const swingZ = c => { let i = 0; while (i < SWING.length - 2 && SWING[i + 1][0] < c) i++; const [a, x] = SWING[i], [b, y] = SWING[i + 1]; return x + (y - x) * Math.max(0, Math.min(1, (c - a) / (b - a))); };
+function wayBehind() {
+  const far = SS.ropeAt + 14; a3.copy(FT.pos).y += 1; b3.set(FT.pos.x - fwdX() * U(far), a3.y, FT.pos.z - fwdZ() * U(far));
+  const t = segWorld(a3, b3); return t > 1 ? SS.ropeAt : Math.max(12, Math.min(SS.ropeAt, t * far - 14));
+}
+const heldAt = gp => {
+  const x = FT.pos.x + fwdX() * U(FT.icD), z = FT.pos.z + fwdZ() * U(FT.icD), g = groundAt(x, z, FT.pos.y + 1, FT.pos.y);
+  gp.set(x, Math.max(FT.pos.y, g ? g.y : -Infinity), z);
+};
+const heldAs = F => F.icPh === 0 ? null : F.icPh < 3 ? { c: 'tumble_mid', t: 4 + F.icT } : { c: 'run', t: F.icT };
 for (const n of ['sspecial', 'sspecialAir']) {
-  M[n].onGrab = T => { seize(T); FT.icW = { t: 0, d: 8, back: false, early: false }; startMove(FT.grounded ? 'sspecialThrow' : 'sspecialThrowAir'); };
+  M[n].onGrab = T => {
+    seize(T); FT.icPh = 0; FT.icT = 0; FT.icE = 0; FT.icD = SWING[0][1]; FT.icRope = wayBehind();
+    ropeSpawn(FT.pos, FT.yaw + Math.PI, U(FT.icRope)); FT.vel.x *= SS.catchMul; FT.vel.z *= SS.catchMul;
+    startMove(going('sspecialThrow'));
+  };
   M[n].tick = (f, rm) => { if (!FT.grounded) grav(0.06, 1.5); return !!(rm & 1); };
 }
 M.sspecial.offEdge = keep('sspecialAir');
-const whip = () => FT.icW || (FT.icW = { t: 0, d: 8, back: false, early: false });
-function swingAt(gp) {
-  const W = whip();
-  if (FT.f < SS.ropeF) return false;
-  gp.set(FT.pos.x + fwdX() * U(W.d), FT.pos.y, FT.pos.z + fwdZ() * U(W.d));
-  return true;
-}
 for (const n of ['sspecialThrow', 'sspecialThrowAir']) {
-  M[n].armor = () => SS.armor;
-  M[n].gpAt = gp => { if (!swingAt(gp)) { const v = ahead(6, 0.2); gp.set(v.x, v.y, v.z); } };
-  M[n].tick = f => {
-    const W = whip(); FT.vel.x *= 0.8; FT.vel.z *= 0.8; if (!FT.grounded) grav(0.01, 0.05);
-    if (f < SS.ropeF) return true;
-    W.t++;
-    if (!W.back) { W.d += SS.outSpeed; if (W.t >= SS.outFrames) W.back = true; return true; }
-    W.d -= SS.backSpeed;
-    const T = GRIP.P || (DM.held ? DM : null);
-    if (!T) { startMove(FT.grounded ? 'sspecialEnd' : 'sspecialEndAir'); return true; }
-    if (W.d <= SS.lariatFar && W.d > SS.failNear && !W.early && btn() && W.d >= SS.lariatNear - 4) { startMove(FT.grounded ? 'sspecialLariat' : 'sspecialLariatAir'); return true; }
-    if (W.d > SS.lariatFar && btn()) W.early = true;
-    if (W.d <= SS.lariatFar && W.early) { startMove(FT.grounded ? 'sspecialShoulder' : 'sspecialShoulderAir'); return true; }
-    if (W.d <= SS.failNear) { startMove(FT.grounded ? 'sspecialFailure' : 'sspecialFailureAir'); return true; }
-    if (W.t + SS.ropeF >= SS.endF) { freeHeld(fwdX(), fwdZ()); startMove(FT.grounded ? 'sspecialEnd' : 'sspecialEndAir'); }
+  const m = M[n], ropeF = flagAt(FD[m.clip] ? m.clip : 'sspecial_throw', 'THROW_ROPE');
+  m.armor = () => SS.armor; m.gpAt = heldAt; m.heldAs = heldAs; m.noRoot = true;
+  m.tick = f => {
+    const v = Math.hypot(FT.vel.x, FT.vel.z), k = v > 0 ? Math.max(0, v - U(SS.brake)) / v : 0; FT.vel.x *= k; FT.vel.z *= k;
+    if (!FT.grounded) grav(0.01, 0.05);
+    if (!holding()) { ropeDrop(); startMove(going('sspecialEnd')); return true; }
+    if (f < ropeF) { FT.icD = swingZ(m.clipAt(f)); return true; }
+    if (btn() && FT.icPh < 3) FT.icE = 1;
+    if (FT.icPh === 0) FT.icPh = 1;
+    if (FT.icPh === 1) { FT.icD -= SS.outSpeed; if (-FT.icD >= FT.icRope) { FT.icD = -FT.icRope; FT.icPh = 2; FT.icT = 0; ropeBend(); } return true; }
+    FT.icT++;
+    if (FT.icPh === 2) { FT.icD = -FT.icRope - ropeZ(FT.icT); if (FT.icT >= SS.bend) { FT.icD = -FT.icRope; FT.icPh = 3; FT.icT = 0; } return true; }
+    FT.icD += SS.backSpeed; const d = -FT.icD;
+    if (d > SS.lariatFar && btn()) FT.icE = 1;
+    if (d <= SS.failNear) startMove(going('sspecialFailure'));
+    else if (d <= SS.lariatFar && FT.icE) startMove(going('sspecialShoulder'));
+    else if (d <= SS.lariatFar && d > SS.lariatNear && btn()) {
+      startMove(going('sspecialLariat'));
+      FT.f = Math.round((SS.lariatFar - d) / (SS.lariatFar - SS.lariatNear) * 4);
+    } else if (f >= SS.endF) { drop(); ropeDrop(); startMove(going('sspecialEnd')); }
     return true;
   };
-  M[n].then = () => { freeHeld(fwdX(), fwdZ()); return FT.grounded ? 'sspecialEnd' : 'sspecialEndAir'; };
+  m.then = () => { drop(); ropeDrop(); return going('sspecialEnd'); };
 }
-for (const [n, clip] of [['sspecialLariat', 'sspecial_lariat'], ['sspecialLariatAir', 'sspecial_lariat_air'], ['sspecialShoulder', 'sspecial_shoulder'], ['sspecialShoulderAir', 'sspecial_shoulder_air'], ['sspecialFailure', 'sspecial_failure'], ['sspecialFailureAir', 'sspecial_failure_air']]) {
-  const hit0 = (FD[clip].hitFrames[0] || { start: 1 }).start;
-  M[n].armor = armorEv(clip, SS.armor);
-  M[n].gpAt = gp => { const W = whip(); W.d = Math.max(4, W.d - SS.backSpeed); gp.set(FT.pos.x + fwdX() * U(W.d), FT.pos.y, FT.pos.z + fwdZ() * U(W.d)); };
-  M[n].tick = f => {
-    if (f >= hit0 - 1 && (GRIP.P || DM.held)) { FT.hit.clear(); freeHeld(fwdX(), fwdZ()); }
-    FT.vel.x *= 0.85; FT.vel.z *= 0.85; if (!FT.grounded) grav(0.01, 0.05);
+for (const [n, clip, near] of [['sspecialLariat', 'sspecial_lariat', 9], ['sspecialShoulder', 'sspecial_shoulder', 4], ['sspecialFailure', 'sspecial_failure', 5]]) for (const air of ['', 'Air']) {
+  const m = M[n + air], hit0 = FD[clip].hitFrames[0].start, fail = n === 'sspecialFailure';
+  m.armor = armorEv(clip, SS.armor); m.heldAs = heldAs; m.gpAt = heldAt;
+  for (const h of m.hb) h.radial = true;
+  m.tick = (f, rm) => {
+    if (holding()) { FT.icD = Math.min(-near, FT.icD + SS.backSpeed); FT.icT++; if (f >= hit0 - 1) { FT.hit.clear(); drop(); } }
+    if (fail && f === 1) { if (S.arena) arenaDamage(SS.failDmg, null); else FT.pct += SS.failDmg; }
+    if (!(rm & 1)) { FT.vel.x *= 0.85; FT.vel.z *= 0.85; }
+    if (!FT.grounded) grav(0.01, 0.05);
     return true;
   };
-  M[n].onHurt = () => { if (GRIP.P || DM.held) freeHeld(fwdX(), fwdZ()); };
+  m.onHurt = drop;
 }
-for (const n of ['sspecialThrow', 'sspecialThrowAir']) M[n].onHurt = () => { if (GRIP.P || DM.held) freeHeld(fwdX(), fwdZ()); };
+for (const n of ['sspecialThrow', 'sspecialThrowAir']) M[n].onHurt = () => { drop(); ropeDrop(); };
 M.sspecialEnd.offEdge = fall;
 
 const hiArmor = armorEv('uspecial', HI.armor);
@@ -149,21 +178,19 @@ for (const n of ['uspecial', 'uspecialAir']) {
   M[n].onLand = () => {};
 }
 M.uspecialTurn.tick = () => { const v = fwd(); setFwd(Math.sign(v) * Math.max(0, Math.abs(v) - U(HI.turnBrake))); FT.vel.y = Math.max(Math.min(FT.vel.y, U(HI.turnMaxY)) - U(HI.turnAccel), -U(HI.turnMaxY)); return true; };
-M.uspecialTurn.then = () => 'uspecialFall';
+M.uspecialTurn.then = () => { FT.icSteep = IN.mag > 0.3 && IN.x * fwdX() + IN.z * fwdZ() < -0.3 ? 1 : 0; return 'uspecialFall'; };
 M.uspecialTurn.onLand = () => { setState('land'); FT.lag = HI.landing; FT.landClip = 'uspecial_end'; FT.landFit = false; };
 M.uspecialFall.tick = () => {
-  const deg = FT.icAirStart ? HI.airFallDeg : HI.fallDeg, sp = U(FT.icAirStart ? HI.airFallSp : HI.fallSp), a = deg * Math.PI / 180;
-  setFwd(Math.cos(a) * sp * 0.35); FT.vel.y = Math.sin(a) * sp;
+  const i = FT.icAirStart ? 1 : 0, a = (FT.icSteep ? HI.deg2 : HI.deg)[i] * Math.PI / 180, sp = U(HI.sp[i]);
+  setFwd(Math.cos(a) * sp); FT.vel.y = Math.sin(a) * sp;
   return true;
 };
-M.uspecialFall.then = () => 'uspecialFall';
-M.uspecialFall.onHit = () => { FT.icHit = true; };
-M.uspecialFall.onLand = () => { FT.vel.set(0, 0, 0); startMove('uspecialBound'); };
-M.uspecialFall.mobK = 0.3;
-const fallTick = M.uspecialFall.tick;
-M.uspecialFall.tick = f => { if (FT.icHit) { FT.icHit = false; startMove('uspecialEnd'); FT.vel.y = U(HI.endY); setFwd(fwd() * 0.3); return true; } return fallTick(f); };
-M.uspecialEnd.tick = () => { grav(); return true; };
-M.uspecialBound.tick = () => { FT.vel.x *= 0.8; FT.vel.z *= 0.8; return false; };
+M.uspecialFall.then = () => 'uspecialEnd';
+const QUAKE_R = 15;
+const landQuake = () => { if (!isQuiet() && LOCAL && LOCAL.ft.pos.distanceTo(FT.pos) < QUAKE_R) requestQuake(2); };
+M.uspecialFall.onLand = () => { landQuake(); startMove('uspecialBound'); FT.vel.set(0, 0, 0); setFwd(U(HI.boundX)); };
+M.uspecialEnd.tick = () => { FT.vel.y += (-U(HI.endY) - FT.vel.y) / HI.endBrake; setFwd(fwd() * 0.85); return true; };
+M.uspecialBound.tick = () => { setFwd(Math.max(0, fwd() - U(HI.boundBrake))); return true; };
 M.uspecialBound.offEdge = fall;
 
 const stance = n => { const s = flagAt(n, 'STANCE_START'), e = flagAt(n, 'STANCE_END'); return [s ?? 6, (e ?? 28) - 1]; };
@@ -180,6 +207,7 @@ const counter = hit => {
 for (const n of ['dspecial', 'dspecialAir']) M[n].onCounter = counter;
 M.dspecialAir.tick = () => { grav(0.02, 1.0); return true; };
 M.dspecialHitAir.tick = () => { grav(0.02, 1.0); return true; };
+for (const n of ['dspecialHit', 'dspecialHitAir']) for (const h of M[n].hb) h.radial = true;
 swap('dspecial', 'dspecialAir'); swap('dspecialHit', 'dspecialHitAir');
 
 Object.assign(INCINEROAR_MOVES, grabSet({
@@ -189,6 +217,7 @@ Object.assign(INCINEROAR_MOVES, grabSet({
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
 for (const n of ['fthrow', 'bthrow', 'uthrow', 'dthrow']) if (M[n].throw) M[n].throw.f = Math.min(FD[n].throwRelease || M[n].total, M[n].total - 1);
+for (const n of ['nspecial', 'sspecial', 'sspecialLariat', 'sspecialShoulder', 'sspecialFailure', 'sspecialEnd', 'uspecialBound', 'dspecial', 'dspecialHit']) if (M[n].iasa < M[n].total) M[n].arenaIasa = M[n].iasa;
 nameMoves(INCINEROAR_MOVES);
 ultGroups(INCINEROAR_MOVES);
 export const INCINEROAR_ROOTV = { sspecial: 'apply', sspecial_air: 'apply', uspecial: 'apply', uspecial_air: 'apply' };

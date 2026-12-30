@@ -83,7 +83,7 @@ export function fighterSounds() {
       if (m.charge && FT.f === m.charge && FT.hold) sfx(SOUNDS_COMMON.smashStart, 0.4);
       if (m.swingSfx) for (const [f, files, rate, vol] of m.swingSfx) if (f === FT.f) sfx(files, vol, rate);
       const evs = (t.moves || {})[n] || (t.moves || {})[base] || (m.sndAs && (t.moves || {})[m.sndAs]) || [];
-      for (const [f, file, cut] of evs) if (f === FT.f) {
+      for (const [f, file, cut] of evs) if ((m.clipG ? m.clipG(f) : f) === FT.f) {
         if (t.melee) { meleeSfx(file, cut); continue; }
         if (FT.cutSnd) { sfxStop(FT.cutSnd); FT.cutSnd = null; }
         const h = charSfx(file, 0.6);

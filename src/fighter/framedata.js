@@ -33,6 +33,11 @@ export function fromFD(FD, n, o = {}) {
     const a = /bthrow/.test(n) && t.angle < 90 ? 180 - t.angle : t.angle;
     m.throw = { dmg: t.damage, a, bkb: t.baseKb, kbg: t.kbGrowth, wdsk: t.weightDepKb, snd: 'punch' };
   }
+  if (d.rates) {
+    const R = d.rates, G = [0]; for (let i = 1; i < R.length; i++) G[i] = G[i - 1] + (R[i][0] - R[i - 1][0]) * R[i - 1][1];
+    m.clipAt = f => { let i = R.length - 1; while (i > 0 && G[i] > f) i--; return Math.max(0, R[i][0] + (f - G[i]) / R[i][1]); };
+    m.clipG = c => { let i = R.length - 1; while (i > 0 && R[i][0] > c) i--; return Math.round(G[i] + (c - R[i][0]) * R[i][1]); };
+  }
   if (d.ev) m.ev = d.ev;
   if (d.projectiles && d.projectiles.length) m.shots = d.projectiles;
   if (d.projectileHitboxes) m.shotHb = d.projectileHitboxes.hitboxes.map(b => ({ st: b.state, dmg: b.damage, size: b.size, a: b.angle, bkb: b.baseKb, kbg: b.kbGrowth, wdsk: b.weightDepKb, el: b.element }));

@@ -274,6 +274,7 @@ export function stateLogic() {
       if (FT.pumT > 0) FT.pumT--;
       if (H && H.grip.P === me) {
         FT.pos.copy(H.grip.gp); FT.yaw = H.ft.yaw + Math.PI; FT.grabMiss = 0;
+        { const m = H.ft.move, a = m && m.heldAs && m.heldAs(H.ft); FT.heldC = a ? a.c : null; if (a) { FT.heldT = a.t; if (a.turn) FT.yaw = H.ft.yaw; } }
         const th = H.ft.move && H.ft.move.throw; if (S.arena && th && th.a === 270 && took('dodge')) FT.techAt = FT.t;
         const j = took('jump');
         if (j || took('atk') || took('spec') || took('shield') || took('grab')) { if (H.ft.state === 'carry') H.ft.carryLeft -= CARRY_MASH; else if (H.ft.holdT) H.ft.holdT -= 3; FT.mashJ = j; }
