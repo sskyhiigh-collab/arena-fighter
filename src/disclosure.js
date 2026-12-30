@@ -1,14 +1,14 @@
 import { SOUNDS_COMMON, holdAudio, initAudio, sfx } from './core/audio.js';
 
 const KEY = 'aiDisclosureOk';
-const ENABLED = false;
+const ENABLED = true;
 let seen = !ENABLED; try { seen = seen || localStorage.getItem(KEY) === '1'; } catch (e) {}
 if (!seen) {
   holdAudio(true);
   const el = document.createElement('div');
   el.className = 'aidisc'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'aidiscText');
   el.innerHTML = `<div class="aidisc-panel">
-      <p id="aidiscText" class="aidisc-text">The code for this game was written with the use of AI (Claude by Anthropic). Click Okay to confirm you have read this.
+      <p id="aidiscText" class="aidisc-text">The code for this game was written with the use of AI, notably Claude by Anthropic. Click Okay to confirm you have read this.
       <b>Thanks for playing!</b></p>
       <button type="button" class="aidisc-ok">Okay</button>
     </div>`;
