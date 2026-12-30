@@ -1,0 +1,8 @@
+work folder (temp files)/
+artifact-build/
+.claude/
+red-ball-roll.legacy.html
+__pycache__/
+*.pyc
+
+*.md

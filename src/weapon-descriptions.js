@@ -1,0 +1,22 @@
+export const WEAPON_TEXT = {
+  falcon: { melee: "There are two kinds of fighters in this race: him and the losers.", secondary: "Now you're playing with power. Super power." },
+  fox: { melee: "Don't call him Star Fox, Star Fox is his team name.", secondary: "It's always the same with him, shoot first, ask questions later." },
+  falco: { melee: "Personally, he prefers the air.", secondary: "That's not safe, my guy.\n\n[ALT-FIRE] Set laser to stun." },
+  marth: { melee: "The Hero King.", secondary: "Let's dance!" },
+  dk: { melee: "The first member of the DK crew.", secondary: "Fires in spurts." },
+  luigi: { melee: "The Eternal Understudy.", secondary: "\"Thunder!\"" },
+  pluto: { melee: "The Hero of Time.", secondary: "He'd be better off doing some crossbow training, if you ask me." },
+  jigglypuff: { melee: "Carried... by the wind.", secondary: "Who the hell gave it this thing?" },
+  samus: { melee: "The Entrusted One.", secondary: "Nice shot Hugo." },
+  sheik: { melee: "The river of quicksilver.", secondary: "Her throwing arm's a little sore." },
+  pikachu: { melee: "The Pikachu chant is humongous here!", secondary: "Super effective." },
+  mario: { melee: "Mr. Nintendo himself.", secondary: "We have Fire Flowers!" },
+  ganondorf: { melee: "Great King of Evil.", secondary: "[\"GIVE US THE SWORD!\"](https://youtu.be/trFVfYDNBPw?t=1841)" },
+  megaman: { melee: "[ATTACK] Air Dash. Cancels any attack that hits.", secondary: "" },
+  ness: { melee: "", secondary: "" },
+  peach: { melee: "", secondary: "" },
+};
+
+export const SKIN_WEAPON_TEXT = {
+  "dk:Funky": { melee: "Remember, Funky's the Monkey." },
+};

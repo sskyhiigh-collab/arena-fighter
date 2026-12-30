@@ -1,0 +1,257 @@
+import { DEV } from '../dev.js';
+import { S } from '../state.js';
+import { canvas } from './renderer.js';
+import { initAudio, setMuted } from './audio.js';
+import { toggleSparring, fighterRespawn } from '../fighter/fighter.js';
+import { FT, setLock } from '../fighter/state.js';
+import { CHAR_IDS, setCharacter } from '../fighter/registry.js';
+import { AIM, PAD } from './controllers.js';
+import { NET } from '../net/net.js';
+import { lockCycle, lockOff } from '../fighter/targets.js';
+import { actsOfKey, isHeld, aimedAerials, keysOfAct } from './binds.js';
+
+export const keys = new Set();
+
+const clampPitch = p => Math.max(0.05, Math.min(1.3, p));
+addEventListener('keydown', e => {
+  if (!S.playing) return;
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  const k = e.key.toLowerCase();
+  keys.add(k);
+  if (k === ' ' || k.startsWith('arrow')) e.preventDefault();
+  if (S.arena) { arenaKey(k, e); return; }
+  if (k === 'm') setMuted(!S.muted);
+  if (S.d2) {
+    if (k === 'tab') e.preventDefault();
+    if (k === 'enter' && !NET.on) { FT.kos = 0; fighterRespawn(); }
+    if (DEV && k === 'h' && !e.repeat) S.showHB = !S.showHB;
+    if (k === 'b' && !e.repeat && !NET.on) { toggleSparring(); return; }
+    if (k === 'v' && !e.repeat && !NET.on) { setCharacter(CHAR_IDS[(CHAR_IDS.indexOf(S.charId) + 1) % CHAR_IDS.length]); return; }
+    const a = KEYMAP_2D[k];
+    if (a && !e.repeat) fPress(a);
+    return;
+  }
+  if (k === 'enter' && !NET.on) { FT.kos = 0; fighterRespawn(); }
+  if (k === 'tab') e.preventDefault();
+  if (DEV && k === 'h' && !e.repeat) S.showHB = !S.showHB;
+  if (k === 'r' && !e.repeat) { lockCycle(1); return; }
+  if (k === 't' && !e.repeat) { lockOff(); return; }
+  if (k === 'b' && !e.repeat && !NET.on && S.playing) { toggleSparring(); return; }
+  if (k === 'v' && !e.repeat && !NET.on) { setCharacter(CHAR_IDS[(CHAR_IDS.indexOf(S.charId) + 1) % CHAR_IDS.length]); return; }
+  if (!e.repeat && FT.state === 'hold' && (k === 'w' || k === 's')) fPress(k === 'w' ? 'up' : 'down');
+  const a = KEYMAP[k];
+  if (a && !e.repeat) fPress(a);
+});
+addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys.delete(k); S.board = S.arena ? isHeld(keys, 'board') : false; });
+addEventListener('blur', () => { S.board = false; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('mousedown', e => {
+  if (!S.playing) return;
+  if (!S.d2) lockPointer(canvas);
+  keys.add('mouse' + e.button);
+  if (S.arena) { arenaKey('mouse' + e.button, e); return; }
+  if (e.button === 0) fPress('atk');
+  else if (e.button === 2) fPress('spec');
+  else if (e.button === 1 && !S.d2) { e.preventDefault(); lockCycle(1); }
+});
+addEventListener('mouseup', e => { keys.delete('mouse' + e.button); if (S.arena) S.board = isHeld(keys, 'board'); });
+const sens0 = parseFloat(localStorage.getItem('mouseSens'));
+export const MOUSE = { sens: sens0 >= 0.25 && sens0 <= 2.5 ? sens0 : 1 };
+export function setMouseSens(v) { MOUSE.sens = Math.max(0.25, Math.min(2.5, v)); localStorage.setItem('mouseSens', String(MOUSE.sens)); }
+export const FOV_MIN = 74, FOV_MAX = 120;
+const fov0 = parseFloat(localStorage.getItem('arenaFov'));
+export const VIEW = { fov: fov0 >= FOV_MIN && fov0 <= FOV_MAX ? fov0 : FOV_MIN };
+export function setFov(v) { VIEW.fov = Math.max(FOV_MIN, Math.min(FOV_MAX, Math.round(v))); localStorage.setItem('arenaFov', String(VIEW.fov)); }
+export function lockPointer(c) {
+  if (document.pointerLockElement === c || !c.requestPointerLock) return;
+  const plain = () => { try { const r = c.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {} };
+  try { const r = c.requestPointerLock({ unadjustedMovement: true }); if (r && r.catch) r.catch(plain); } catch (err) { plain(); }
+}
+let lastMove = 0;
+addEventListener('mousemove', e => {
+  if (document.pointerLockElement !== canvas || S.d2) return;
+  const m = Math.max(Math.abs(e.movementX), Math.abs(e.movementY));
+  if (m > 600 || (m > 150 && m > 6 * (lastMove + 10))) return;
+  lastMove = m;
+  const k = MOUSE.sens;
+  if (S.arena) { S.camYaw -= e.movementX * 0.0022 * k; S.camPitch = Math.max(-1.25, Math.min(1.3, S.camPitch + e.movementY * 0.0022 * k)); return; }
+  if (!S.lockOn) S.camYaw -= e.movementX * 0.0025 * k;
+  S.camPitch = clampPitch(S.camPitch + e.movementY * 0.002 * k);
+});
+addEventListener('blur', () => keys.clear());
+
+let dragX = null;
+canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') dragX = e.clientX; });
+addEventListener('pointerup', () => dragX = null);
+let dragY = 0;
+canvas.addEventListener('pointerdown', e => { dragY = e.clientY; });
+addEventListener('pointermove', e => { if (dragX !== null && !S.arena && !S.d2 && document.pointerLockElement !== canvas) {     if (!S.lockOn) S.camYaw -= (e.clientX - dragX) * 0.006; S.camPitch = clampPitch(S.camPitch + (e.clientY - dragY) * 0.005); dragX = e.clientX; dragY = e.clientY; } });
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (S.d2) return; if (S.arena) { fPress(e.deltaY > 0 ? 'wpn1' : 'wpn0'); return; } S.camDist = Math.max(5, Math.min(20, S.camDist * (1 + Math.sign(e.deltaY) * 0.1))); }, { passive: false });
+
+const stick = document.getElementById('stick'), stickKnob = stick.querySelector('i');
+export let stickId = null, stickO = { x: 0, y: 0 }, stickV = { x: 0, y: 0 }, camTouch = null;
+canvas.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    if (t.clientX < innerWidth / 2 && stickId === null) {
+      stickId = t.identifier; stickO = { x: t.clientX, y: t.clientY };
+      stick.style.left = t.clientX + 'px'; stick.style.top = t.clientY + 'px'; stick.hidden = false;
+    } else if (camTouch === null) camTouch = { id: t.identifier, x: t.clientX, y: t.clientY };
+  }
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === stickId) {
+      let dx = t.clientX - stickO.x, dy = t.clientY - stickO.y;
+      const l = Math.hypot(dx, dy), mx = 45;
+      if (l > mx) { dx *= mx / l; dy *= mx / l; }
+      stickV = { x: dx / mx, y: dy / mx };
+      stickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    } else if (camTouch && t.identifier === camTouch.id && !S.d2) {
+      S.camYaw -= (t.clientX - camTouch.x) * 0.008; S.camPitch = clampPitch(S.camPitch + (t.clientY - camTouch.y) * 0.006); camTouch.x = t.clientX; camTouch.y = t.clientY;
+    }
+  }
+  e.preventDefault();
+}, { passive: false });
+const endTouch = e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === stickId) { stickId = null; stickV = { x: 0, y: 0 }; stick.hidden = true; stickKnob.style.transform = ''; }
+    if (camTouch && t.identifier === camTouch.id) camTouch = null;
+  }
+};
+canvas.addEventListener('touchend', endTouch); canvas.addEventListener('touchcancel', endTouch);
+const jumpBtn = document.getElementById('jumpBtn');
+jumpBtn.addEventListener('touchstart', e => { e.preventDefault(); initAudio(); fPress('jump'); S.touchJump = true; }, { passive: false });
+const endJump = () => { S.touchJump = false; };
+jumpBtn.addEventListener('touchend', endJump); jumpBtn.addEventListener('touchcancel', endJump);
+document.getElementById('atkBtn').addEventListener('touchstart', e => { e.preventDefault(); initAudio(); fPress('atk'); }, { passive: false });
+
+export const ACTS = ['jump', 'grab', 'smash', 'atk', 'up', 'down', 'usmash', 'dsmash', 'spec', 'specUp', 'specDown', 'shield', 'crouch', 'upMod', 'downMod', 'walk', 'pad',
+  'dodge', 'ab1', 'ab2', 'ab3', 'ab4', 'block', 'wpn0', 'wpn1', 'reload', 'use', 'wpn2', 'hopMode', 'airF', 'airU', 'airD'];
+const AIR = ['airF', 'airU', 'airD'];
+const HOOK = { reset: () => arenaHooks.reset && arenaHooks.reset(), hitbox: () => { S.showHB = !S.showHB; }, bot: () => arenaHooks.bot && arenaHooks.bot(),
+  keys: () => arenaHooks.keys && arenaHooks.keys(), swap: () => arenaHooks.swap && arenaHooks.swap(), mute: () => setMuted(!S.muted) };
+function arenaKey(k, e) {
+  const A = actsOfKey(k);
+  if (k === 'tab' || A.length && e.type === 'keydown' && k !== 'escape') e.preventDefault();
+  if (A.includes('board')) S.board = true;
+  if (e.repeat) return;
+  for (const a of A) if (HOOK[a]) HOOK[a]();
+  if (!FT.grounded && !(arenaHooks.noAirBinds && arenaHooks.noAirBinds())) {
+    const air = A.find(a => AIR.includes(a));
+    if (air) { fPress(air); return; }
+    if (!aimedAerials() && A.includes('smash')) { fPress('airF'); A.splice(A.indexOf('smash'), 1); }
+  }
+  else if (FT.state === 'jumpsquat') for (const a of A) if (AIR.includes(a)) fPress(a);
+  for (let a of A) { if (a === 'utilt') a = 'upMod'; if (BIT[a] && !AIR.includes(a)) { fPress(a); if (a.startsWith('ab')) fPress('spec'); } }
+}
+export const arenaHooks = {};
+const BIT = {}; ACTS.forEach((a, i) => { BIT[a] = 1 << i; });
+export const NO_AIM = -9999;
+export let BUF = {};
+const KEYMAP = { ' ': 'jump', f: 'grab', g: 'grab', q: 'smash', j: 'atk', k: 'up', l: 'down', u: 'smash', y: 'usmash', i: 'spec', o: 'specUp', p: 'specDown', shift: 'shield', c: 'crouch' };
+const KEYMAP_2D = { ' ': 'jump', j: 'atk', k: 'spec', l: 'shield', shift: 'shield', f: 'grab', ';': 'grab', q: 'smash', u: 'smash' };
+const LC_WINDOW = 9;
+let pending = 0, pendingAim = NaN;
+export function fPress(a) { if (BIT[a]) pending |= BIT[a]; }
+export function pressAim(ang) { pendingAim = ang; }
+export const took = a => { if (BUF[a] > 0) { BUF[a] = 0; return true; } return false; };
+export const held = a => (IN.held & BIT[a]) !== 0;
+function liveHeld(a, mag) {
+  if (S.arena) switch (a) {
+    case 'jump': case 'atk': case 'block': case 'crouch': case 'dodge': case 'grab': return isHeld(keys, a);
+    case 'smash': case 'usmash': return isHeld(keys, 'smash');
+    case 'spec': return isHeld(keys, 'ab1') || isHeld(keys, 'ab2') || isHeld(keys, 'ab3') || isHeld(keys, 'ab4');
+    case 'specUp': return isHeld(keys, 'ab3');
+    case 'specDown': return isHeld(keys, 'ab4');
+    case 'upMod': return isHeld(keys, 'utilt') || keysOfAct('airU').some(k => keys.has(k) && !keysOfAct('smash').includes(k));
+    case 'use': return isHeld(keys, 'use') || !!PAD.held.use;
+    default: return false;
+  }
+  if (PAD.held[a]) return true;
+  if (S.d2) switch (a) {
+    case 'jump': return keys.has(' ') || S.touchJump;
+    case 'shield': return keys.has('shift') || keys.has('l');
+    case 'atk': return keys.has('j') || keys.has('mouse0');
+    case 'spec': return keys.has('k') || keys.has('mouse2');
+    case 'smash': case 'usmash': return keys.has('q') || keys.has('u');
+    case 'walk': return keys.has('x') || mag < 0.75;
+    default: return false;
+  }
+  switch (a) {
+    case 'jump': return keys.has(' ') || S.touchJump;
+    case 'shield': return keys.has('shift');
+    case 'crouch': return keys.has('c');
+    case 'upMod': return keys.has('e');
+    case 'downMod': return keys.has('c');
+    case 'smash': return keys.has('u') || keys.has('q') && !keys.has('e');
+    case 'usmash': return keys.has('y') || keys.has('q') && keys.has('e');
+    case 'atk': return keys.has('j') || keys.has('mouse0');
+    case 'spec': return keys.has('i') || keys.has('mouse2');
+    case 'specDown': return keys.has('p') || keys.has('mouse2') && keys.has('c');
+    case 'walk': return keys.has('x') || mag < 0.75;
+  }
+  return false;
+}
+export let IN = { x: 0, y: 0, z: 0, mag: 0, ang: 0, held: 0 };
+export function bindInput(buf, inp) { BUF = buf; IN = inp; }
+let lastH2 = 0, lastSide = false;
+function capture2D() {
+  let x = 0, y = 0;
+  if (keys.has('a') || keys.has('arrowleft')) x -= 1;
+  if (keys.has('d') || keys.has('arrowright')) x += 1;
+  if (keys.has('w') || keys.has('arrowup')) y += 1;
+  if (keys.has('s') || keys.has('arrowdown')) y -= 1;
+  x = Math.max(-1, Math.min(1, x + stickV.x + PAD.lx)); y = Math.max(-1, Math.min(1, y - stickV.y - PAD.ly));
+  const ax = Math.abs(x), vert = Math.abs(y) >= ax * 0.8;
+  let h = 0; for (const a of ACTS) if (liveHeld(a, ax)) h |= BIT[a];
+  if (vert && y > 0.45) h |= BIT.upMod;
+  if (vert && y < -0.45) h |= BIT.downMod;
+  if (vert && y < -0.6) h |= BIT.crouch;
+  const st = FT.state, hold = st === 'hold' || st === 'carry', side = ax > 0.7 && !vert;
+  if ((h & BIT.crouch) && !(lastH2 & BIT.crouch) && (hold || st === 'ledge' || st === 'shield')) pending |= BIT.crouch;
+  if (hold) {
+    if ((h & BIT.upMod) && !(lastH2 & BIT.upMod)) pending |= BIT.up;
+    if ((h & BIT.downMod) && !(lastH2 & BIT.downMod)) pending |= BIT.down;
+    if (side && !lastSide) { pendingAim = x > 0 ? Math.PI / 2 : -Math.PI / 2; pending |= BIT.smash; }
+  }
+  lastH2 = h; lastSide = side;
+  const F = { x: Math.round(x * 127) | 0, z: Math.round(-y * 127) | 0, held: h, press: pending, aim: isNaN(pendingAim) ? NO_AIM : Math.round(pendingAim * 1000) | 0, lock: 0 };
+  pending = 0; pendingAim = NaN;
+  return F;
+}
+export function captureInput() {
+  if (S.d2) return capture2D();
+  let ix = 0, iz = 0;
+  if (S.arena) {
+    if (isHeld(keys, 'up')) iz -= 1; if (isHeld(keys, 'down')) iz += 1; if (isHeld(keys, 'left')) ix -= 1; if (isHeld(keys, 'right')) ix += 1;
+  } else {
+    if (keys.has('w') || keys.has('arrowup')) iz -= 1;
+    if (keys.has('s') || keys.has('arrowdown')) iz += 1;
+    if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
+    if (keys.has('d') || keys.has('arrowright')) ix += 1;
+  }
+  ix += stickV.x + PAD.lx; iz += stickV.y + PAD.ly;
+  let il = Math.hypot(ix, iz); if (il > 1) { ix /= il; iz /= il; il = 1; }
+  const s = Math.sin(S.camYaw), c = Math.cos(S.camYaw);
+  let h = 0; for (const a of ACTS) if (liveHeld(a, il)) h |= BIT[a];
+  const F = { x: Math.round((ix * c + iz * s) * 127) | 0, z: Math.round((-ix * s + iz * c) * 127) | 0, held: h, press: pending,
+    aim: isNaN(pendingAim) ? NO_AIM : Math.round(pendingAim * 1000) | 0, lock: S.lockOn ? Math.max(1, S.lockT | 0) : 0 };
+  if (S.arena) { F.lock = 0; F.ay = S.aimYaw; F.ap = S.aimPitch; F.tp = S.aimPt; F.sx = Math.round(ix * 127) | 0; F.sz = Math.round(iz * 127) | 0; }
+  pending = 0; pendingAim = NaN;
+  return F;
+}
+export function applyInput(F) {
+  if (S.d2) { IN.x = F.x / 127; IN.y = -F.z / 127; IN.z = 0; } else { IN.x = F.x / 127; IN.z = F.z / 127; IN.y = 0; }
+  IN.mag = Math.min(1, Math.hypot(IN.x, IN.z));
+  if (IN.mag > 0.01) IN.ang = Math.atan2(IN.x, IN.z);
+  IN.held = F.held; FT.lock = !!F.lock; FT.lockT = F.lock | 0;
+  if (F.ay !== undefined) { IN.ay = F.ay; IN.ap = F.ap; IN.tp = F.tp; }
+  IN.sx = (F.sx || 0) / 127; IN.sz = (F.sz || 0) / 127;
+  if (AIM.t > 0) AIM.t--;
+  if (F.aim !== NO_AIM) { AIM.ang = F.aim / 1000; AIM.t = 8; }
+  if (F.press) for (let i = 0; i < ACTS.length; i++) if (F.press & (1 << i)) {
+    BUF[ACTS[i]] = 6;
+    if ((ACTS[i] === 'shield' || S.arena && ACTS[i] === 'dodge') && !FT.grounded) FT.lc = LC_WINDOW;
+  }
+}
