@@ -1,5 +1,5 @@
 import { SOUNDS_COMMON, holdAudio, initAudio, sfx } from './core/audio.js';
-
+// this is supposed to only show on first visit but it keeps occasionally repeating sometimes. investigate later
 const KEY = 'aiDisclosureOk';
 const ENABLED = true;
 let seen = !ENABLED; try { seen = seen || localStorage.getItem(KEY) === '1'; } catch (e) {}
