@@ -24,6 +24,7 @@ import { RELAY, RelayPeer } from './relay.js';
 import { nsFrame, nsPing, nsPong, nsSim } from './netstats.js';
 import { glyphs } from '../hud-glyphs.js';
 import { H, DIFFS } from '../arena/horde.js';
+import { DEV } from '../dev.js';
 import { ARENA_KILLS, TEAM_KILLS, teamScore, arenaExit, arenaOnlineStart, arenaReady, arenaWinSpot, botDormant, NETBOT, CPU_PICK } from '../arena/arena.js';
 import { MAPS, TEST_MAPS, mapWait } from '../arena/map.js';
 import { keys } from '../core/input.js';
@@ -233,7 +234,7 @@ function leave(t) {
   netMsg(t || '');
 }
 
-function pushLobby() { if (!NET.host) return; fixTeams(); qAuto(); NET.send({ t: 'lobby', mode: NET.mode, map: NET.map, q: NET.qAt ? NET.qAt - Date.now() : 0, gm: NET.gm, hd: NET.hdiff || 'endless', qr: NET.queue ? 1 : 0, vote: voteInfo(), players: NET.players.map(p => p && { char: p.char, skin: p.skin | 0, ready: p.ready, sk: p.sk, name: p.name || '', bot: p.bot ? 1 : 0, team: p.team | 0 }) }); }
+function pushLobby() { if (!NET.host) return; fixTeams(); qAuto(); NET.send({ t: 'lobby', mode: NET.mode, map: NET.map, q: NET.qAt ? NET.qAt - Date.now() : 0, gm: NET.gm, hd: NET.hdiff || 'endless', bp: bossP(), qr: NET.queue ? 1 : 0, vote: voteInfo(), players: NET.players.map(p => p && { char: p.char, skin: p.skin | 0, ready: p.ready, sk: p.sk, name: p.name || '', bot: p.bot ? 1 : 0, team: p.team | 0 }) }); }
 skinHooks.pick = n => { setCharacter(S.charId, n); if (NET.on && NET.phase === 'lobby') NET.send({ t: 'pick', char: S.charId, skin: n }); };
 NET.mode = NET.mode || 'arena'; NET.map = NET.map || 'battlefield';
 const modeBtns = [...document.querySelectorAll('[data-mode]')], mapPickEl = $('mapPick');
@@ -255,6 +256,15 @@ for (const [id, D] of Object.entries(DIFFS)) {
   hdPickEl.append(b);
 }
 $('gmPick').after(hdPickEl);
+const bpPickEl = document.createElement('div'); bpPickEl.className = 'pick hordediff'; bpPickEl.hidden = true;
+for (const [id, name] of ['Boss test: off', 'Phase 1', 'Phase 2', 'Phase 3'].entries()) {
+  const b = document.createElement('button'); b.type = 'button'; b.dataset.bp = id; b.textContent = name;
+  b.addEventListener('click', () => { if (!NET.on || !NET.host || NET.phase !== 'lobby') return; NET.bossP = id; for (const p of NET.players) if (p && !p.bot) p.ready = false; pushLobby(); });
+  bpPickEl.append(b);
+}
+hdPickEl.after(bpPickEl);
+const bossP = () => DEV && NET.gm === 'horde' && !NET.queue ? NET.bossP | 0 : 0;
+const bpOf = v => v === 1 || v === 2 || v === 3 ? v : 0;
 const gmPickEl = $('gmPick'), teamPickEl = $('teamPick'), teamRandBtn = $('teamRandBtn');
 function gmButtons() {
   gmPickEl.textContent = '';
@@ -312,9 +322,11 @@ function renderLobby() {
   mapPickEl.hidden = NET.mode !== 'arena';
   if (NET.mode === 'arena') lobbyMapShow(NET.map);
   botAddBtn.hidden = !NET.host || NET.mode !== 'arena'; botClearBtn.hidden = !NET.host || NET.mode !== 'arena';
-  hdPickEl.hidden = NET.gm !== 'horde'; for (const b of hdPickEl.children) { b.setAttribute('aria-pressed', String(b.dataset.diff === (NET.hdiff || 'endless'))); b.disabled = !NET.host; } botClearBtn.disabled = !NET.players.some(p => p && p.bot);
+  hdPickEl.hidden = NET.gm !== 'horde'; for (const b of hdPickEl.children) { b.setAttribute('aria-pressed', String(b.dataset.diff === (NET.hdiff || 'endless'))); b.disabled = !NET.host; }
+  bpPickEl.hidden = !DEV || !NET.host || NET.queue || NET.gm !== 'horde'; for (const b of bpPickEl.children) b.setAttribute('aria-pressed', String(+b.dataset.bp === (NET.bossP | 0)));
+  botClearBtn.disabled = !NET.players.some(p => p && p.bot);
   const hp = NET.players.filter(Boolean), hd = DIFFS[NET.hdiff] || DIFFS.endless;
-  const what = NET.mode === 'arena' && NET.gm === 'horde' ? `Primid Horde (${hd.name}${hd.cap ? `: survive ${hd.cap} rounds` : ': endless'}), co-op on ${(MAPS[NET.map] || {}).name || 'The Research Facility'}: hold out against the Primids together, round after round.${hp.length > 4 ? ' Up to 4 players: someone has to leave.' : ''}${NET.host ? ' Pick the difficulty below.' : ''}`
+  const what = NET.mode === 'arena' && NET.gm === 'horde' ? `Primid Horde (${hd.name}${hd.cap ? `: survive ${hd.cap} rounds` : ': endless'}), co-op on ${(MAPS[NET.map] || {}).name || 'The Research Facility'}: hold out against the Primids together, round after round.${hp.length > 4 ? ' Up to 4 players: someone has to leave.' : ''}${NET.host ? ' Pick the difficulty below.' : ''}${NET.bossP ? ` Boss test: starts at phase ${NET.bossP}.` : ''}`
     : NET.mode === 'arena' && NET.gm === 'ctf' ? `Capture the Flag, Arena (${(MAPS[NET.map] || MAPS.foundry).name}): take the other team's flag from their fort to your own flag; the first team to ${CTF_CAPS} captures wins (8 minutes). Carriers are slower and can't use their secondary. Pick Red or Blue below.${teamsOneSided() ? ' Both teams need a player to start.' : ''}`
     : NET.mode === 'arena' && teams ? `Teams, Arena (${(MAPS[NET.map] || MAPS.foundry).name}): the first team to ${TEAM_KILLS} K.O.s wins (8 minutes). Pick Red or Blue below.${teamsOneSided() ? ' Both teams need a player to start.' : ''}`
     : NET.mode === 'arena' ? `Arena (${(MAPS[NET.map] || MAPS.foundry).name}), third person: first to ${ARENA_KILLS} K.O.s in 8 minutes.` : NET.mode === '2d' ? '2D, side view: 3 stocks, 8 minutes.' : 'Platform: 3 stocks, 8 minutes.';
@@ -327,7 +339,7 @@ function maybeStart() {
   if (NET.phase === 'lobby' && !VOTE && ps.length >= 2 && ps.every(p => p.ready)) {
     if (NET.gm === 'horde' && ps.length > 4) return;
     if (teamsOneSided()) { if (!NET.queue) return; shuffleTeams(); }
-    NET.send({ t: 'start', chars: NET.players.map(p => p && p.char), skins: NET.players.map(p => p && p.skin | 0), names: NET.players.map(p => p && p.name || ''), bots: NET.players.map(p => p && p.bot ? 1 : 0), gm: NET.gm, diff: NET.hdiff || 'endless', teams: teamsFor(), mode: NET.mode, map: NET.map, music: Math.random() });
+    NET.send({ t: 'start', chars: NET.players.map(p => p && p.char), skins: NET.players.map(p => p && p.skin | 0), names: NET.players.map(p => p && p.name || ''), bots: NET.players.map(p => p && p.bot ? 1 : 0), gm: NET.gm, diff: NET.hdiff || 'endless', bp: bossP(), teams: teamsFor(), mode: NET.mode, map: NET.map, music: Math.random() });
   }
 }
 
@@ -335,7 +347,7 @@ function handle(m) {
   switch (m.t) {
     case 'welcome': NET.me = m.slot; renderLobby(); showLobby(); break;
     case 'full': leave('That room is full or already in a match.'); break;
-    case 'lobby': if (!NET.host) { NET.qAt = m.q > 0 ? Date.now() + m.q : 0; NET.gm = m.gm || 'ffa'; NET.hdiff = m.hd || 'endless'; NET.queue = !!m.qr; } voteSeen(m.vote); NET.players = m.players; NET.mode = m.mode || 'arena'; NET.map = m.map || 'foundry'; if (NET.phase === 'lobby') { renderLobby(); const w = mapWait(NET.map); if (w) w.catch(() => {}); } break;
+    case 'lobby': if (!NET.host) { NET.qAt = m.q > 0 ? Date.now() + m.q : 0; NET.gm = m.gm || 'ffa'; NET.hdiff = m.hd || 'endless'; NET.bossP = bpOf(m.bp); NET.queue = !!m.qr; } voteSeen(m.vote); NET.players = m.players; NET.mode = m.mode || 'arena'; NET.map = m.map || 'foundry'; if (NET.phase === 'lobby') { renderLobby(); const w = mapWait(NET.map); if (w) w.catch(() => {}); } break;
     case 'pick': if (NET.host && NET.players[m.from] && CHARS[m.char]) { const p = NET.players[m.from]; p.char = m.char; p.skin = (m.skin | 0) < skinsOf(m.char).length ? m.skin | 0 : 0; if ('name' in m) p.name = cleanName(m.name); pushLobby(); } break;
     case 'team': if (NET.host && NET.phase === 'lobby' && (m.v === 0 || m.v === 1)) { const s = m.from === 0 && m.s != null ? m.s : m.from, p = NET.players[s]; if (p) { p.team = m.v; pushLobby(); } } break;
     case 'cast': if (NET.host && VOTE && NET.players[m.from] && m.i >= 0 && m.i < VOTE.opts.length) { VOTE.votes[m.from] = m.i | 0; voteCheck(); } break;
@@ -479,7 +491,7 @@ function loadCheck() {
   NET.send({ t: 'ldn', n, of: hs.length, go: n >= hs.length ? 1 : 0 });
 }
 function startCountdown(m) {
-  NET.phase = 'countdown'; NET.t0 = performance.now(); NET.gm = m.gm || 'ffa'; NET.hdiff = m.diff || 'endless'; NET.teams = m.teams || null; voteSeen(null); NET.cd = 0; NET.winner = -1; endSeen = -1;
+  NET.phase = 'countdown'; NET.t0 = performance.now(); NET.gm = m.gm || 'ffa'; NET.hdiff = m.diff || 'endless'; NET.bossP = bpOf(m.bp); NET.teams = m.teams || null; voteSeen(null); NET.cd = 0; NET.winner = -1; endSeen = -1;
   NET.ldSent = false; NET.ldGo = false; NET.ld = { n: 0, of: humans().length }; loadedBy = new Set();
   const chars = m.chars || NET.players.map(p => p && p.char);
   removeOthers(); setLocalSlot(NET.me); pendBots = [];

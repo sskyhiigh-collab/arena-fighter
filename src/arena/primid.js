@@ -6,6 +6,8 @@ import { sfxAt } from '../core/audio.js';
 import { isQuiet } from '../core/particles.js';
 import { loadGlb, brighten } from '../fighter/rig.js';
 import { FT } from '../fighter/state.js';
+import { S } from '../state.js';
+import { meleeHitlag } from '../fighter/melee.js';
 import { ACTIVE, FIGHTERS, LOCAL, withFighter } from '../fighter/context.js';
 import { CHARS } from '../fighter/registry.js';
 import { groundAt, sphereVsWorld } from '../world/collision.js';
@@ -18,7 +20,7 @@ export const K = 0.115;
 const R = 0.42, TALL = 1.75;
 const GRAV = 0.016, FALL = 0.6;
 export const SPEED = [2 / 60, 5.2 / 60, 7.6 / 60, 9.2 / 60];
-const REACH = 1.5;
+const REACH = 1.5, WIN_REACH = 2.3;
 export const SLOW_T = 45, SLOW_K = 0.5;
 export const BODY = 0.42;
 const DMG_MUL = 2.5;
@@ -122,7 +124,7 @@ const clipF = n => CLIP_F[n] || 40;
 export function spawnPrimid(at, o) {
   const P = { id: PR.nid++, kind: o.kind || 'normal', pos: at.clone(), prev: at.clone(), vel: new THREE.Vector3(), yaw: srnd() * 6.283, grounded: false,
     hp: o.hp, hpMax: o.hp, sp: o.sp | 0, st: 'spawn', f: 0, atk: null, hitDone: false, stun: 0, down: 0, tgt: -1, pickT: 0, bar: o.bar ?? -1, inside: o.bar == null || o.bar < 0,
-    jump: !!o.jump, path: null, pathI: 0, pathT: 0, goalAt: null, prog: Infinity, progT: 0, rushT: 60 + (srnd() * 120 | 0), rngT: 30 + (srnd() * 60 | 0), boom: true, seeT: 0, gear: 0, gearT: srnd() * 90 | 0, spK: 0.9 + srnd() * 0.22, fan: srnd() * 2 - 1, fl: null, hitT: {}, last: -1, lastHow: '', dieT: 0,
+    jump: !!o.jump, path: null, pathI: 0, pathT: 0, goalAt: null, prog: Infinity, progT: 0, rushT: 60 + (srnd() * 120 | 0), rngT: 30 + (srnd() * 60 | 0), boom: true, seeT: 0, gear: 0, gearT: srnd() * 90 | 0, spK: 0.9 + srnd() * 0.22, fan: srnd() * 2 - 1, fl: null, hitT: {}, last: -1, lastHow: '', dieT: 0, lag: 0, wT: 20, tearN: 0, brace: false,
     m: null, mixer: null, acts: {}, cur: null, bug: null };
   PR.list.push(P); dress(P);
   return P;
@@ -134,14 +136,16 @@ export function primidsTick() {
   PR.tick++;
   const nav = navFor(ARENA);
   for (let i = PR.list.length - 1; i >= 0; i--) {
-    const P = PR.list[i]; P.prev.copy(P.pos); P.f++;
+    const P = PR.list[i]; P.prev.copy(P.pos);
+    if (P.lag > 0) { P.lag--; continue; }
+    P.f++;
     if (P.st === 'dead') { if (++P.dieT > 50) { if (P.m) G.remove(P.m); PR.list.splice(i, 1); } continue; }
     if (P.st === 'spawn') { if (P.f >= 45) setSt(P, 'move'); else { if (P.f % 12 === 1) sysFx('sys_damage_purple', P.pos, { up: 9 }); physics(P, 0, 0); } continue; }
     let wx = 0, wz = 0;
     if (P.st === 'hurt') { if (--P.stun <= 0 && P.grounded) setSt(P, P.down ? 'getup' : 'move'); }
     else if (P.st === 'getup') { if (P.f >= clipF('DownStand')) { P.down = 0; setSt(P, 'move'); } }
     else if (P.st === 'attack') [wx, wz] = attack(P);
-    else if (P.st === 'barrier') { if (!PR.gate || !PR.gate(P)) setSt(P, 'move'); }
+    else if (P.st === 'barrier') { if (!PR.gate || !PR.gate(P)) setSt(P, 'move'); else windowAtk(P); }
     else [wx, wz] = brain(P, nav);
     physics(P, wx, wz);
     if (P.pos.y < ARENA.killY) { P.hp = 0; kill(P, -1, 'fall'); }
@@ -230,6 +234,14 @@ function follow(nav, P, goal) {
   return wd > 0.05 ? [wx, wz] : null;
 }
 function hop(P, vy) { P.vel.y = vy; P.grounded = false; sfxAt(szOf(P) > 1 ? 'pBJump' : 'pJump', P.pos, bvol(96) * 0.6); }
+function windowAtk(P) {
+  if (P.wT > 0) { P.wT--; return; }
+  let T = null, bd = WIN_REACH;
+  for (const C of liveTargets()) { const d = Math.hypot(C.pos.x - P.pos.x, C.pos.z - P.pos.z); if (d < bd && Math.abs(C.pos.y - P.pos.y) < 1.3 && Math.abs(wrap(Math.atan2(C.pos.x - P.pos.x, C.pos.z - P.pos.z) - P.yaw)) < 0.9) { bd = d; T = C; } }
+  if (!T) return;
+  P.yaw = Math.atan2(T.pos.x - P.pos.x, T.pos.z - P.pos.z); P.wT = 40 + (srnd() * 50 | 0);
+  startAtk(P, P.kind === 'sword' ? 'SwordAttackN' : srnd() < 0.5 ? 'Punch' : 'Kick');
+}
 function startAtk(P, name) { setSt(P, 'attack'); P.atk = name; P.hitDone = false; }
 function ranged(P, T, dist, dy) {
   const k = P.kind;
@@ -390,6 +402,10 @@ export function primidHit(P, dmg, dir, slot, how = '', y = null) {
   if (P.extra) return P.hit(dmg, dir, slot, how, PR.at);
   if (P.st === 'dead' || P.st === 'spawn' || dmg <= 0) return false;
   if (slot != null && slot >= 0) { if ((P.hitT[slot] || 0) > PR.tick) return true; P.hitT[slot] = PR.tick + 10; }
+  if (how === 'melee') {
+    P.lag = meleeHitlag(dmg); if (P.hitT[slot]) P.hitT[slot] += P.lag;
+    if (ACTIVE && ACTIVE.slot === slot) S.hitstop = Math.max(S.hitstop || 0, P.lag);
+  }
   const zone = zoneOf(P, y);
   const d = PR.insta ? Math.max(P.hp, 1) : dmg * DMG_MUL * (how === 'melee' ? 1.2 : 1) * ZONE_MUL[zone] * (PR.dmgK ? PR.dmgK(slot, how) : 1); P.hp -= d;
   P.last = slot ?? -1; P.lastHow = how;
@@ -399,6 +415,7 @@ export function primidHit(P, dmg, dir, slot, how = '', y = null) {
   if (kill) { kill_(P, dir); return true; }
   if (how !== 'melee') { if (slot != null && slot >= 0 && LOCAL && slot === LOCAL.slot) sfxAt('aHitSnd', P.pos, 0.5); return true; }
   if (P.kind === 'metal' && dmg < 12 || P.kind === 'big' && dmg < 20) return true;
+  if (P.brace) { sfxAt('punch hit light', P.pos, 0.35, 1.2); if (slot != null && slot >= 0 && LOCAL && slot === LOCAL.slot) sfxAt('aHitSnd', P.pos, 0.5); return true; }
   const kb = (0.03 + dmg * 0.006) / szOf(P), hx = dir ? dir.x : 0, hz = dir ? dir.z : 0, hl = Math.hypot(hx, hz) || 1;
   P.vel.x += hx / hl * kb; P.vel.z += hz / hl * kb;
   if (dmg >= 10) { P.vel.y = Math.max(P.vel.y, 0.08 + dmg * 0.006); P.grounded = false; }
@@ -489,7 +506,8 @@ export function primidsFrame(dt) {
       else play(P, V.wait || 'Wait1', 0.2);
     }
     drawBar(P);
-    P.mixer.update(dt);
+    if (P.lag > 0) { P.m.position.x += (Math.random() - 0.5) * 0.08; P.m.position.z += (Math.random() - 0.5) * 0.08; }
+    P.mixer.update(P.lag > 0 ? 0 : dt);
   }
   drawShots(dt);
 }
@@ -519,7 +537,7 @@ function drawShots(dt) {
   }
   for (const [id, m] of shotM) if (!seen.has(id)) { G.remove(m); shotM.delete(id); }
 }
-const KEYS = ['id', 'jump', 'kind', 'rngT', 'boom', 'seeT', 'gear', 'gearT', 'spK', 'fan', 'fl', 'yaw', 'grounded', 'hp', 'hpMax', 'sp', 'st', 'f', 'atk', 'hitDone', 'stun', 'down', 'tgt', 'pickT', 'bar', 'inside', 'rushT', 'last', 'lastHow', 'dieT', 'hurtN', 'pathI', 'pathT', 'prog', 'progT'];
+const KEYS = ['id', 'jump', 'kind', 'rngT', 'boom', 'seeT', 'gear', 'gearT', 'spK', 'fan', 'fl', 'yaw', 'grounded', 'hp', 'hpMax', 'sp', 'st', 'f', 'atk', 'hitDone', 'stun', 'down', 'tgt', 'pickT', 'bar', 'inside', 'rushT', 'last', 'lastHow', 'dieT', 'hurtN', 'lag', 'wT', 'tearN', 'brace', 'pathI', 'pathT', 'prog', 'progT'];
 export function savePrimids() {
   return { tick: PR.tick, nid: PR.nid, sid: PR.sid, sh: PR.shots.map(s => ({ ...s, p: s.p.toArray(), v: s.v.toArray(), hit: { ...s.hit } })), l: PR.list.map(P => { const o = { p: P.pos.toArray(), q: P.prev.toArray(), v: P.vel.toArray(), ht: { ...P.hitT }, gg: P.gateGoal ? P.gateGoal.toArray() : null, pa: P.path ? P.path.map(w => ({ ...w })) : null, ga: P.goalAt ? { ...P.goalAt } : null }; for (const k of KEYS) o[k] = P[k]; return o; }) };
 }

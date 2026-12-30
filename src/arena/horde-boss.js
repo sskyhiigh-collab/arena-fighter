@@ -29,6 +29,8 @@ const K = 0.115 * SIZE;
 const DMG = 10;
 const DMG_MUL = 2.5;
 export const STOCKS = 3;
+const hpK = () => CB.players().length <= 1 ? 0.5 : 1;
+export function bossPace() { const n = CB.players().length; return { k: [0.6, 0.8][n - 1] || 1, cap: Math.max(8, Math.min(10, n + 6)) }; }
 const GATHER = 2700;
 const OFF = 175;
 const HP_PER = 8000 / 3;
@@ -196,7 +198,7 @@ function startP1() {
 function clearStage() {
   ST.hidden = hideTris(ST.tris[0], ST.tris[1]);
   NAV_ZONE.A = { id: 'research-boss-flat', o: ST.o, half: 46, spawns: [], pads: [], killY: ARENA.killY };
-  const b = B(); b.hp = b.hpMax = HP_PER * Math.max(1, CB.players().length);
+  const b = B(); b.hp = b.hpMax = Math.round(HP_PER * Math.max(1, CB.players().length) * hpK());
   if (!isQuiet() && LOCAL) sfxAt('hStructFall', LOCAL.pos, 0.8);
 }
 export const bossDropAt = () => { const b = B(); if (!b || b.st !== 'p2' && b.st !== 'gk' || b.tick <= b.t0 || (b.tick - b.t0) % DROP_EVERY_P2) return null; const n = (b.tick - b.t0) / DROP_EVERY_P2 | 0;
@@ -569,7 +571,7 @@ function gkAttach(C) {
 }
 export function gkJoined(C) { const b = B(); if (b && b.st === 'gkin') { gkAttach(C); gkSetup(b, C); } }
 function gkSetup(b, C) {
-  const o = ST.o, hp = GK_HP_PER * Math.max(1, CB.players().length);
+  const o = ST.o, hp = Math.round(GK_HP_PER * Math.max(1, CB.players().length) * hpK());
   withFighter(C, () => {
     FT.hpMax = FT.hp = hp; FT.inv = 0; FT.pos.set(o.x, o.y + 45, o.z); FT.prev.copy(FT.pos); FT.vel.set(0, 0, 0); FT.grounded = false;
     FT.yaw = Math.atan2(ST.spawns[0].x - o.x, ST.spawns[0].z - o.z);
@@ -818,11 +820,12 @@ function entryFx(b, dt) {
   }
   eLast = f;
 }
-let facN = -1;
+let facN = -1; const facHid = new Set();
 function showFacility(on) {
   const M = ARENA; if (!M.group || !M.boss) return;
   if (hidFac === !on && facN === M.group.children.length) return; hidFac = !on; facN = M.group.children.length;
-  for (const c of M.group.children) if (c !== M.boss.group) c.visible = on;
+  if (on) { for (const c of facHid) c.visible = true; facHid.clear(); }
+  else for (const c of M.group.children) if (c !== M.boss.group && c.visible) { c.visible = false; facHid.add(c); }
 }
 export const FAR_GROUPS = [];
 const farHid = new Set();

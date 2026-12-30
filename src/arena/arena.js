@@ -45,7 +45,7 @@ import { CTF, CTF_CAPS, CTF_SLOW, ctfCarrying, ctfFighter, ctfFrame, ctfHooks, c
 import { floatPose } from './float.js';
 import { GUARD, guardBlock, guardBroken, guardGain, guardPose, guardReset, guardSpeed, guardTick, renderShield } from './guard.js';
 import { AMMO_BACK, AMMO_FIRST, AMMO_PACK } from './ammo.js';
-import { hordeDown, hordeStart, hordeBossTest } from './horde.js';
+import { H, hordeDown, hordeStart, hordeBossTest } from './horde.js';
 import { SLOW_K, PR, tallOf, extraRay, primidHit } from './primid.js';
 const EXTRA_RANGE = 130;
 import { AGILITY_MUL, RUNES, SFA_SHOT, WEAPONS, dropPick, fighterWorld, fireRocket, npcAlarm, npcRay, renderCarrier, renderPick, renderRider, rideArmed, rideLogic, ridePose, runeHas, usePrompt, vehicleHud, vehicleOf, worldDeath, worldFrame, worldStart, worldStop, worldTick } from './world.js';
@@ -756,15 +756,19 @@ export function arenaLogic() {
     case 'hitstun': if (took('dodge')) FT.techAt = FT.t; return false;
     case 'down': if (took('dodge')) BUF.shield = 6; return false;
     case 'hold': {
-      if (FT.pf > 0 || !(took('smash') || took('grab') || took('upMod'))) return false;
-      const back = IN.mag > 0.3 && Math.abs(wrap(IN.ang - FT.yaw)) > 1.95;
-      startMove(IN.ap > 0.5 ? 'uthrow' : IN.ap < -0.5 ? 'dthrow' : back ? 'bthrow' : 'fthrow');
-      return true;
+      if (FT.pf > 0) return false;
+      const n = took('upMod') ? 'uthrow' : took('crouch') ? 'dthrow' : took('down') ? 'bthrow' : took('up') || took('smash') || took('grab') ? 'fthrow' : null;
+      if (!n) return false;
+      startMove(n); return true;
     }
+    case 'carry':
+      BUF.up = BUF.down = 0; if (took('upMod')) BUF.up = 6;
+      return false;
   }
   return false;
 }
 
+export function arenaStopTick() { if (S.horde && ACTIVE === FIGHTERS[0] && !(H.phase === 'boss' && !PR.list.length)) worldTick(); }
 export function arenaTick() {
   if (!FT.hpMax) initFT();
   if (ACTIVE === FIGHTERS[0]) { worldTick(); ctfWorld(); if (ARENA.whispy) whispyTick(ARENA.whispy); if (ARENA.randall) randallTick(ARENA.randall); }
@@ -1875,6 +1879,7 @@ export function arenaOnlineStart(mapId = 'foundry', music = 0.5) {
     fighterSpawnAt(p.x + Math.sin(yaw) * k, p.y + 0.5, p.z + Math.cos(yaw) * k, yaw); fRoot.visible = true;
     if (C === LOCAL) { S.camYaw = yaw + Math.PI; S.camPitch = 0.08; }
   });
+  if (NET.gm === 'horde' && NET.bossP) hordeBossTest(NET.bossP);
   say(CTF.on ? `Capture the Flag: first team to ${CTF_CAPS} captures` : NET.teams ? `Teams: first team to ${TEAM_KILLS} K.O.s` : `Arena: first to ${ARENA_KILLS} K.O.s`);
   arenaHooks.bot = () => { if (arenaHooks.netBot) arenaHooks.netBot(); };
   arenaHooks.botIn = C => withFighter(C, botInput); arenaHooks.botActivate = botActivate;

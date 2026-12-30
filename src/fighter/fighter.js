@@ -35,7 +35,7 @@ import { animTick } from './clips.js';
 import { KB_DECAY, applyDI } from './melee.js';
 import { recoveryIntangible } from './recovery.js';
 import { landmark, landmarkBegin, landmarkEnd } from '../arena/landmark.js';
-import { BLOCK, arenaFall, arenaHoldGun, arenaRenderWeapon, arenaTick, botInput } from '../arena/arena.js';
+import { BLOCK, arenaFall, arenaHoldGun, arenaRenderWeapon, arenaStopTick, arenaTick, botInput } from '../arena/arena.js';
 import { ARENA } from '../arena/map.js';
 import { SPAWN2, SPAWNS2, Z2, blast2Mesh } from '../world/stage2d.js';
 import { floatTick } from '../arena/float.js';
@@ -66,6 +66,7 @@ export function fighterTick(F) {
   if (DM.held) DM.prev.copy(DM.pos);
   applyInput(F);
   if (S.hitstop > 0) {
+    if (S.arena) arenaStopTick();
     S.hitstop--; DM.prev.copy(DM.pos);
     if (S.arena && FT.tumble && FT.state === 'hitstun' && BUF.dodge > 0 && !FT.techQ) { BUF.dodge = 0; FT.techQ = true; say('Tech ready'); }
     if (S.hitstop === 0 && FT.diPend) { FT.diPend = false; if (FT.kbN > 0) { applyDI(FT.vel, FT.kbDir, IN.x, IN.z, IN.y || 0); FT.kbN = Math.floor(FT.vel.length() / KB_DECAY); } }

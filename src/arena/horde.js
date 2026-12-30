@@ -18,8 +18,8 @@ import { arenaRespawn, addBot, removeBot, BOT_HOOK, lineClear, GUNS, NETBOT } fr
 import { CHARS, CHAR_IDS, WIP_IDS } from '../fighter/registry.js';
 import { camera } from '../core/renderer.js';
 import { hordeVoice, hordeVoiceReset, hordeVoiceStop, hordeVoicePreload } from './horde-voice.js';
-import { bossBind, bossBegin, bossSkip, bossStop, bossTick, bossFighter, bossAfterBody, bossFrame, bossSpawnAt, bossDropAt, bossP2, bossTarget, bossDodge, bossName, gkAdded, gkJoined, gkTick, gkDown, gkFoe, gkTargets, STOCKS, FAR_GROUPS } from './horde-boss.js';
-import { BODY, K, PR, VAR, primidLoad, spawnPrimid, clearPrimids, alivePrimids, primidsTick, primidsFrame, savePrimids, loadPrimids, hashPrimids } from './primid.js';
+import { bossBind, bossBegin, bossSkip, bossStop, bossTick, bossFighter, bossAfterBody, bossFrame, bossSpawnAt, bossPace, bossDropAt, bossP2, bossTarget, bossDodge, bossName, gkAdded, gkJoined, gkTick, gkDown, gkFoe, gkTargets, STOCKS, FAR_GROUPS } from './horde-boss.js';
+import { BODY, K, PR, VAR, rad, primidLoad, spawnPrimid, clearPrimids, alivePrimids, primidsTick, primidsFrame, savePrimids, loadPrimids, hashPrimids } from './primid.js';
 import { sysFx } from '../fighter/ultfx.js';
 
 export const DIFFS = { endless: { name: 'Endless', cap: 0, hp: 1, sp: 0 }, easy: { name: 'Easy', cap: 10, hp: 0.75, sp: -12 },
@@ -151,7 +151,10 @@ export function hordeTick() {
     const dp = bossDropAt();
     if (dp && !H.drops.some(d => d.kind === dp.kind)) { const k = dp.kind === 'assist' && assists().length ? 'ammo' : dp.kind;
       if (!H.drops.some(d => d.kind === k)) { H.drops.push({ kind: k, x: dp.at.x, y: dp.at.y, z: dp.at.z, t: AMMO_LIFE }); cue(DROP_NAME[k] + ' dropped!', false, 'hDropLand'); } }
-    if (b && b.st === 'p1' && b.spawned < b.quota && alivePrimids() < 20 + 6 * (H.n - 1) && --b.spawnT <= 0) { bossSpawn(); b.spawnT = 45; }
+    if (b && b.st === 'p1' && b.spawned < b.quota) {
+      const { k, cap } = bossPace(); if (b.spawnT > 0) b.spawnT--;
+      if (b.spawnT <= 0 && alivePrimids() < cap) { bossSpawn(); b.spawnT = b.spawned % Math.round(12 * k) === 0 ? BOSS_REST : Math.round(45 / k); }
+    }
   }
   primidsTick();
   if (H.phase === 'wave' && !isQuiet() && ++vTick % 60 === 0) swarmCheck();
@@ -255,6 +258,7 @@ function spawnOne() {
   P.gateGoal = B.out.clone(); H.spawned++;
 }
 
+const BOSS_REST = 360;
 function bossSpawn() {
   const b = H.boss, at = bossSpawnAt(), kind = pickKind(H.round, 4, true), roll = H.round * 10 + srnd() * 55 + DIFFS[H.diff].sp, sp = roll < 40 ? 0 : roll < 75 ? 1 : roll < 150 ? 2 : 3;
   spawnPrimid(_v.set(at.x + (srnd() - 0.5) * 2, at.y + 0.05, at.z + (srnd() - 0.5) * 2), { hp: primidHp(H.round) * VAR[kind].hp, sp: kind === 'big' ? Math.min(sp, 1) : sp, kind, jump: true, bar: -1 });
@@ -264,12 +268,13 @@ function gate(P) {
   if (P.inside) return false;
   const B = L().barriers[P.bar], dOut = Math.hypot(P.pos.x - B.out.x, P.pos.z - B.out.z);
   if (H.boards[P.bar] > 0) {
-    if (dOut > 0.7) return false;
+    if (dOut > 0.7) { P.brace = false; return false; }
+    P.brace = true;
     P.yaw = Math.atan2(B.n[0], B.n[1]);
-    if (P.st === 'barrier' && P.f % TEAR === TEAR - 1) { H.boards[P.bar]--; sfxAt('hVehHit', B.c, 0.5, 1.3); }
+    if (P.st === 'barrier' && ++P.tearN >= TEAR) { P.tearN = 0; H.boards[P.bar]--; sfxAt('hVehHit', B.c, 0.5, 1.3); }
     return true;
   }
-  P.gateGoal = B.in;
+  P.gateGoal = B.in; P.brace = false;
   if (Math.hypot(P.pos.x - B.in.x, P.pos.z - B.in.z) < 0.8) { P.inside = true; P.path = null; }
   return false;
 }
@@ -478,16 +483,19 @@ function buyWall(B, me) {
   FT.pick = { id: B.id, n: usesOf(B.id) }; FT.wpn = 2; sfxAt('hGet', FT.pos, 0.8);
   if (ACTIVE === LOCAL && !isQuiet()) say(own ? D.name + ' ammo' : D.name);
 }
-function bodies() {
-  const p = FT.pos;
+function bodies(max = Infinity) {
+  const p = FT.pos, px = p.x, pz = p.z;
   for (const P of PR.list) {
     if (P.st === 'dead' || P.st === 'spawn' || Math.abs(P.pos.y - p.y) > 1.6) continue;
-    const dx = p.x - P.pos.x, dz = p.z - P.pos.z, d2 = dx * dx + dz * dz, m = 0.42 + BODY; if (d2 >= m * m || d2 < 1e-6) continue;
+    const dx = p.x - P.pos.x, dz = p.z - P.pos.z, d2 = dx * dx + dz * dz, m = rad(P) + BODY; if (d2 >= m * m || d2 < 1e-6) continue;
     const d = Math.sqrt(d2), nx = dx / d, nz = dz / d; p.x += nx * (m - d); p.z += nz * (m - d);
     const into = FT.vel.x * nx + FT.vel.z * nz; if (into < 0) { FT.vel.x -= nx * into; FT.vel.z -= nz * into; }
   }
+  const mx = p.x - px, mz = p.z - pz, l = Math.hypot(mx, mz); if (l > max) { p.x = px + mx / l * max; p.z = pz + mz / l * max; }
 }
-function afterBody() { if (H.on && !ACTIVE.hAssist && !ACTIVE.hBoss && !H.down[ACTIVE.slot] && !H.out[ACTIVE.slot] && !FT.dying && !(H.boss && H.boss.in[ACTIVE.slot])) blockPlayer();     if (H.on && H.phase === 'boss') bossAfterBody(); }
+function afterBody() {
+  if (H.on && !ACTIVE.hAssist && !ACTIVE.hBoss && !H.down[ACTIVE.slot] && !H.out[ACTIVE.slot] && !FT.dying) bodies(0.4);
+  if (H.on && !ACTIVE.hAssist && !ACTIVE.hBoss && !H.down[ACTIVE.slot] && !H.out[ACTIVE.slot] && !FT.dying && !(H.boss && H.boss.in[ACTIVE.slot])) blockPlayer();     if (H.on && H.phase === 'boss') bossAfterBody(); }
 function blockPlayer() {
   const p = FT.pos;
   const push = (c, n, w, side) => {
